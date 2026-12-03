@@ -28,17 +28,19 @@
 # Mirror the package layout, including the shared marketplace catalog imported
 # by the frontend. Vite writes the bundle next to the frontend directory.
 FROM node:25-slim@sha256:81db02c4b671288a03915da9534dbd54f96d0e7c24d80ccc54f5b36b2e684370 AS web
+
 WORKDIR /build/dodaios/ui/web/frontend
+
 COPY dodaios/ui/web/frontend/package.json dodaios/ui/web/frontend/package-lock.json ./
 RUN npm ci
+
 COPY dodaios/ui/web/frontend/ ./
 COPY dodaios/marketplace/seed_catalog.json /build/dodaios/marketplace/seed_catalog.json
 
-COPY tests/fakes/terminal_repaint_cases.json /build/tests/fakes/terminal_repaint_cases.json
-COPY tests/fakes/terminal_scrollback_cases.json /build/tests/fakes/terminal_scrollback_cases.json
+COPY tests/fakes/ /build/tests/fakes/
+COPY assets/ /build/assets/
 
 RUN npm run build
-
 # --- Stage 2: runtime --------------------------------------------------------
 FROM python:3.14-slim@sha256:a2b82f3c48559aa0a8446d9af49826b6e2b2016f4cd2afabfe6013ec53729170 AS runtime
 
