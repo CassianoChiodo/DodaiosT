@@ -39,6 +39,9 @@ COPY dodaios/marketplace/seed_catalog.json /build/dodaios/marketplace/seed_catal
 
 COPY tests/fakes/ /build/tests/fakes/
 COPY assets/ /build/assets/
+COPY dodaios/assets/ /build/dodaios/assets/
+
+RUN test -s /build/dodaios/assets/audio/outgoing-ringback.wav
 
 RUN npm run build
 # --- Stage 2: runtime --------------------------------------------------------
