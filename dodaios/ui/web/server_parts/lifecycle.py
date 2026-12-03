@@ -105,7 +105,7 @@ class LifecycleMixin(_HostBase):
             from .. import peer_owner
 
             config = uvicorn.Config(
-                app=peer_owner.from_socket(self.app),
+                app=peer_owner.from_socket(self.app, bind_host=host),
                 host=host,
                 port=resolved_port,
                 log_level=self.cfg.telemetry.log_level.lower(),

@@ -136,6 +136,7 @@ class BackendBoot:
             bootstrap = _prebound_bootstrap
             app._bootstrap = bootstrap
         else:
+            from dodaios.ui.web.bind_host import configured_bind_host
             from dodaios.ui.web.fast_bootstrap import FastBootstrap
 
             bootstrap = FastBootstrap(
@@ -143,7 +144,8 @@ class BackendBoot:
                 vite_dev_url=(app.cfg.ui.vite_dev_url if app.cfg.ui.dev_mode else None),
             )
             try:
-                loop.run_until_complete(bootstrap.serve("127.0.0.1", app.cfg.ui.admin_api_port))
+                host = configured_bind_host()
+                loop.run_until_complete(bootstrap.serve(host, app.cfg.ui.admin_api_port))
             except Exception as exc:
                 app._backend_boot_error = exc
                 raise

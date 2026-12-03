@@ -710,6 +710,38 @@ async def _reject(
     await send({"type": "http.response.body", "body": body})
 
 
+async def reject_desktop_lan_request(scope: Scope, send: Send, receive: Receive) -> bool:
+    """Check the actual socket peer before serving a desktop network request."""
+    client = scope.get("client")
+    if client:
+        try:
+            address = ipaddress.ip_address(client[0])
+        except ValueError:
+            pass  # A peer without a socket IP cannot be verified as local.
+        else:
+            if address.is_private or address.is_link_local:
+                path = scope.get("path", "")
+                method = scope.get("method", "")
+                if (
+                    scope["type"] == "http"
+                    and (_clip_media_request(path, method) or path == "/api/ui/shell-painted")
+                    and (not is_loopback_request(scope) or _relay_indicator_present(scope))
+                ):
+                    # The local clip sandbox and WebView boot signal need no browser cookie.
+                    await reject_unauthorized(scope, send, receive)
+                    return True
+                return False
+    await _reject(
+        scope,
+        send,
+        status_code=403,
+        detail="The desktop listener only accepts local network connections.",
+        ws_code=4403,
+        receive=receive,
+    )
+    return True
+
+
 async def reject_host(scope: Scope, send: Send, receive: Receive | None = None) -> None:
     """Reject an untrusted Host for HTTP or WebSocket before downstream code."""
     await _reject(

@@ -48,12 +48,26 @@ phone route answer 403.
 
 ### Reaching the computer from the phone
 
-The desktop app listens on `127.0.0.1` by default; a phone cannot reach that.
-For the LAN case start the app with `DODAIOS_BIND_HOST=0.0.0.0` **and** a
-control key (`assert_bind_safe` refuses a network bind without one; see
-`docs/dodaios-control-api.md`). The Phone page says so and offers no code
-while the bind is loopback-only. A settings switch for "listen on my network"
-is a reasonable follow-up; it belongs to the launcher, not to this feature.
+The desktop app listens on `127.0.0.1` by default. Start it locally once so
+it has a Control Key, then exit the running desktop instance. On Windows,
+run these commands in PowerShell from the installation directory:
+
+```powershell
+$env:DODAIOS_BIND_HOST = '0.0.0.0'
+.\run.bat
+```
+
+The legacy `JARVIS_BIND_HOST` spelling also works. An explicit private IP
+limits the listener to that interface and loopback. With both devices on the
+same trusted Wi-Fi, open **Settings → Phone → Show pairing code** on the
+computer, scan the QR code on the phone, and open the URL it shows. If it
+cannot connect, check that the Wi-Fi allows device-to-device traffic and that
+the computer's firewall permits the app on the private network.
+
+A network bind requires a Control Key. The browser sign-in requires HTTPS
+or direct loopback. The phone's pairing code and device token work over LAN
+HTTP, where traffic is unencrypted. Keep the port off public networks and
+disable any router port forwarding for it.
 
 Remote access (outside the home network) is the existing Computers story: an
 independent server reached over HTTPS (`docs/server-pairing.md`,

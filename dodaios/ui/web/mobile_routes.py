@@ -23,7 +23,6 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import logging
-import os
 import socket
 from pathlib import Path
 from typing import Any
@@ -33,6 +32,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 from dodaios.mobile.devices import PairedDevice, PairingError, PushSubscription, get_devices
+from dodaios.ui.web.bind_host import BIND_HOST_SCOPE_KEY, configured_bind_host, is_loopback_bind
 
 log = logging.getLogger(__name__)
 
@@ -42,7 +42,6 @@ router = APIRouter(tags=["mobile"])
 MOBILE_INDEX = Path(__file__).resolve().parent / "dist" / "m" / "index.html"
 #: Phone-facing prefix: the only paths a device token opens.
 APP_PREFIX = "/api/mobile/app/"
-_LOOPBACK = frozenset({"127.0.0.1", "::1", "localhost"})
 _MAX_VOICE_NOTE_BYTES = 16_000 * 2 * 120  # two minutes of 16 kHz int16 mono
 
 
@@ -108,12 +107,8 @@ def require_device(request: Request) -> PairedDevice:
 # ------------------------------------------------------------ desktop side
 
 
-def _bind_host() -> str:
-    return (os.environ.get("JARVIS_BIND_HOST") or "127.0.0.1").strip() or "127.0.0.1"
-
-
 def lan_addresses() -> list[str]:
-    """This machine's private IPv4 addresses, the one with a default route first."""
+    """This machine's private IP addresses, with the default IPv4 route first."""
     found: list[str] = []
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
@@ -122,7 +117,7 @@ def lan_addresses() -> list[str]:
     except OSError:  # no default route: the host list below still answers
         pass
     try:
-        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+        for info in socket.getaddrinfo(socket.gethostname(), None):
             found.append(str(info[4][0]))
     except OSError:  # a host without a resolvable name has no extra addresses
         pass
@@ -155,14 +150,31 @@ def _assistant_name(request: Request) -> str:
 
 
 def _listening(request: Request) -> dict[str, Any]:
-    host = _bind_host()
-    loopback_only = host in _LOOPBACK
+    host = request.scope.get(BIND_HOST_SCOPE_KEY) or configured_bind_host()
+    loopback_only = is_loopback_bind(host)
+    addresses: list[str] = []
+    if not loopback_only:
+        try:
+            address = ipaddress.ip_address(host)
+        except ValueError:  # A headless listener may bind a DNS name.
+            addresses = [host]
+        else:
+            if address.is_unspecified:
+                addresses = [
+                    candidate
+                    for candidate in lan_addresses()
+                    if ipaddress.ip_address(candidate).version == address.version
+                ]
+            elif not address.is_link_local and (
+                address.is_private or request.url.scheme == "https"
+            ):
+                addresses = [host]
     return {
         "bind_host": host,
         "loopback_only": loopback_only,
         "port": _port(request),
         "https": request.url.scheme == "https",
-        "lan_addresses": [] if loopback_only else lan_addresses(),
+        "lan_addresses": addresses,
     }
 
 
@@ -195,10 +207,10 @@ def create_pairing_code(request: Request) -> JSONResponse:
     issued = get_devices().issue_code()
     listening = _listening(request)
     scheme = "https" if listening["https"] else "http"
-    urls = [
-        f"{scheme}://{host}:{listening['port']}/m/#pair={issued['code']}"
-        for host in listening["lan_addresses"]
-    ]
+    urls = []
+    for host in listening["lan_addresses"]:
+        authority = f"[{host}]" if ":" in host else host
+        urls.append(f"{scheme}://{authority}:{listening['port']}/m/#pair={issued['code']}")
     return _json({**issued, "urls": urls, "listening": listening})
 
 

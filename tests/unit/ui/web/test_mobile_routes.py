@@ -261,6 +261,17 @@ def test_loopback_only_bind_offers_no_lan_links(harness, monkeypatch) -> None:
     assert code["urls"] == [] and code["listening"]["loopback_only"] is True
 
 
+@pytest.mark.parametrize(
+    ("host", "url_host"),
+    [("192.168.1.30", "192.168.1.30"), ("fd00::20", "[fd00::20]")],
+)
+def test_pairing_url_uses_only_the_bound_interface(harness, monkeypatch, host, url_host) -> None:
+    monkeypatch.setenv("DODAIOS_BIND_HOST", host)
+    reply = harness.desktop.post("/api/mobile/pair/code").json()
+    assert reply["listening"]["lan_addresses"] == [host]
+    assert reply["urls"] == [f"http://{url_host}:47821/m/#pair={reply['code']}"]
+
+
 def test_plain_http_from_a_public_address_is_refused(harness) -> None:
     code = harness.desktop.post("/api/mobile/pair/code").json()["code"]
     public = TestClient(

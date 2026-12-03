@@ -1,7 +1,7 @@
 @echo off
 REM Personal Jarvis — Windows Launcher
 REM Startet Jarvis im User-Context (kein Admin nötig)
-set "DODAIOS_BIND_HOST=0.0.0.0"
+REM Set DODAIOS_BIND_HOST before launching to opt in to LAN access.
 setlocal
 cd /d "%~dp0"
 

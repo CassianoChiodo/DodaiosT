@@ -520,18 +520,9 @@ async def _run_headless(args) -> int:
             await send({"type": "websocket.accept"})
             await send({"type": "websocket.close", "code": 1013})
 
-    # Cloud-first: a headless VPS / container must be reachable by a remote
-    # browser, which a 127.0.0.1-only listener is not. ``JARVIS_BIND_HOST`` opts
-    # into a non-loopback bind (e.g. ``0.0.0.0`` inside Docker); the default
-    # stays loopback so desktop installs are byte-for-byte unchanged. The
-    # Control-API key is the security boundary on any non-loopback bind, so
-    # ``assert_bind_safe`` fails closed without one — mirroring WebServer.start().
-    _host = (os.environ.get("JARVIS_BIND_HOST") or "127.0.0.1").strip() or "127.0.0.1"
-    if _host not in ("127.0.0.1", "::1", "localhost"):
-        from dodaios.core import control_key as _control_key
-        from dodaios.ui.web.control_auth import assert_bind_safe
+    from dodaios.ui.web.bind_host import checked_bind_host
 
-        assert_bind_safe(_host, _control_key.get_control_key())
+    _host = checked_bind_host()
     _port = args.port if args.port is not None else _fast_admin_port()
     # Requests from here arrive on a real socket: local open access is for
     # this user's own processes, not for every account on loopback.
@@ -539,7 +530,7 @@ async def _run_headless(args) -> int:
 
     _bootstrap_server = uvicorn.Server(
         uvicorn.Config(
-            app=_peer_owner.from_socket(_bootstrap_app),
+            app=_peer_owner.from_socket(_bootstrap_app, bind_host=_host),
             host=_host,
             port=_port,
             log_level="warning",
@@ -2031,6 +2022,8 @@ def _desktop_backend_main(args, port: int, token: str, holder: dict, app_ready) 
     _asyncio.set_event_loop(loop)
     bootstrap = None
     try:
+        from dodaios.ui.web.bind_host import checked_bind_host
+
         # A bind failure right after a self-restart is usually the old process
         # still releasing the port, NOT a live second instance — so retry the
         # bind before concluding "already running" (the lock below is the real
@@ -2038,7 +2031,7 @@ def _desktop_backend_main(args, port: int, token: str, holder: dict, app_ready) 
         # "shuts down but never comes back".
         bootstrap = _serve_bootstrap_with_retry(
             loop,
-            "127.0.0.1",
+            checked_bind_host(desktop=True),
             port,
             session_token=token,
             vite_dev_url=_fast_vite_dev_url(bool(args.dev)),

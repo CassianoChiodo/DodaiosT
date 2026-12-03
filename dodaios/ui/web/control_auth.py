@@ -20,10 +20,10 @@ from fastapi import HTTPException, Request, status
 
 from dodaios.core import control_key as ck
 
+from .bind_host import is_loopback_bind
 from .missions_auth import validate_token
 from .surface_security import COOKIE_NAME, open_access_granted
 
-_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
 _UNAUTHORIZED = {
     "status_code": status.HTTP_401_UNAUTHORIZED,
     "detail": "Invalid or missing Dodaios Control API key.",
@@ -96,7 +96,7 @@ def assert_bind_safe(host: str, key: str | None) -> None:
     would expose an unauthenticated control surface. Desktop (127.0.0.1) needs
     no key to bind. Called at the bind site before uvicorn starts.
     """
-    if host and host not in _LOOPBACK_HOSTS and not key:
+    if host and not is_loopback_bind(host) and not key:
         raise RuntimeError(
             "Refusing to bind the Dodaios Control API to a non-loopback address "
             f"({host!r}) without a control key. The API key is the security "

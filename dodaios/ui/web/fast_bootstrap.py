@@ -25,12 +25,19 @@ from __future__ import annotations
 import asyncio
 import mimetypes
 import secrets
-from contextlib import suppress
+import socket
+from contextlib import ExitStack, suppress
 from pathlib import Path
 from typing import Any
 
+from .bind_host import DEFAULT_BIND_HOST, check_bind_host, is_loopback_bind
 from .spa_build import build_is_complete, holding_page_html, recover_conflicted_index
-from .surface_security import SurfaceSecurity, foreign_site_initiated, open_access_granted
+from .surface_security import (
+    SurfaceSecurity,
+    foreign_site_initiated,
+    open_access_granted,
+    reject_desktop_lan_request,
+)
 
 # The built React frontend lives next to this module (dodaios/ui/web/dist),
 # the same directory the real FastAPI app serves it from. Resolving it here —
@@ -38,6 +45,17 @@ from .surface_security import SurfaceSecurity, foreign_site_initiated, open_acce
 # disk while the heavy app warms up, so the desktop window shows the real UI
 # instead of a black screen.
 _DEFAULT_DIST_DIR = Path(__file__).resolve().parent / "dist"
+_IPV4_WILDCARD = "0.0.0.0"  # noqa: S104 — explicit LAN opt-in
+
+
+def _bind_targets(host: str) -> tuple[str, ...]:
+    if host in {DEFAULT_BIND_HOST, "localhost"}:
+        return (DEFAULT_BIND_HOST,)
+    if host == _IPV4_WILDCARD:
+        return (host,)
+    # Keep the existing WebView, health and service URLs on IPv4 loopback,
+    # even when an individual LAN interface or an IPv6 address was selected.
+    return (DEFAULT_BIND_HOST, host)
 
 # File extensions the frontend build actually ships. A request for one of
 # these that misses on disk must NEVER fall back to the SPA index.html: an
@@ -514,6 +532,8 @@ class FastBootstrap:
         is accepting connections. Shared by :meth:`serve` and :meth:`_rebind`."""
         import uvicorn
 
+        check_bind_host(host, desktop=True)
+
         # Pass a plain async function (NOT the bound method ``self._asgi``):
         # uvicorn's ASGI-version probe mis-detects a bound method as ASGI2
         # (``iscoroutinefunction(method.__call__)`` is False), which would call
@@ -524,37 +544,59 @@ class FastBootstrap:
         # reads and warming websocket 1013 responses remain credential-free;
         # setup mutations must pass Host, Origin and write authorization.
         _self = self
+        desktop_lan = not is_loopback_bind(host)
 
         async def _asgi3(scope: dict, receive: Any, send: Any) -> None:
+            if desktop_lan and scope["type"] in {"http", "websocket"}:
+                if await reject_desktop_lan_request(scope, send, receive):
+                    return
             await _self.app(scope, receive, send)
 
         # Requests from here arrive on a real socket: local open access is
         # for this user's own processes, not for every account on loopback.
         from . import peer_owner
 
-        _asgi3 = peer_owner.from_socket(_asgi3)
+        _asgi3 = peer_owner.from_socket(_asgi3, bind_host=host)
 
+        targets = _bind_targets(host)
         self._server = uvicorn.Server(
             uvicorn.Config(
                 app=_asgi3,
-                host=host,
+                host=targets[0],
                 port=port,
                 log_level="warning",
                 lifespan="on",
                 loop="asyncio",
+                # LAN requests must be checked against the actual socket peer.
+                proxy_headers=not desktop_lan,
             )
         )
-        self._task = asyncio.create_task(self._server.serve())
-        deadline = asyncio.get_running_loop().time() + 8.0
-        while not self._server.started:
-            if asyncio.get_running_loop().time() > deadline:
-                raise TimeoutError(f"bootstrap server not ready on {host}:{port}")
-            if self._task.done():
-                exc = self._task.exception()
-                if exc is not None:
-                    raise exc
-                raise RuntimeError("bootstrap serve() ended before 'started'")
-            await asyncio.sleep(0.01)
+        with ExitStack() as stack:
+            if len(targets) == 1:
+                serve = self._server.serve()
+            else:
+                listeners = []
+                for target in targets:
+                    family = socket.AF_INET6 if ":" in target else socket.AF_INET
+                    listener = stack.enter_context(
+                        socket.create_server((target, port), family=family)
+                    )
+                    listeners.append(listener)
+                    port = listener.getsockname()[1]
+                serve = self._server.serve(sockets=listeners)
+                self._port = port
+            self._task = asyncio.create_task(serve)
+            deadline = asyncio.get_running_loop().time() + 8.0
+            while not self._server.started:
+                if asyncio.get_running_loop().time() > deadline:
+                    raise TimeoutError(f"bootstrap server not ready on {host}:{port}")
+                if self._task.done():
+                    exc = self._task.exception()
+                    if exc is not None:
+                        raise exc
+                    raise RuntimeError("bootstrap serve() ended before 'started'")
+                await asyncio.sleep(0.01)
+            stack.pop_all()  # uvicorn now owns the sockets.
 
     async def _listener_alive(self) -> bool:
         """True if the bound port still accepts a TCP connection.
@@ -568,12 +610,16 @@ class FastBootstrap:
         if self._host is None or self._port is None:
             return True  # never bound → nothing to supervise
         try:
-            reader, writer = await asyncio.wait_for(
-                asyncio.open_connection(self._host, self._port), timeout=2.0
-            )
-            writer.close()
-            with suppress(Exception):
-                await writer.wait_closed()
+            for target in _bind_targets(self._host):
+                probe = DEFAULT_BIND_HOST if target == _IPV4_WILDCARD else target
+                if probe == "::":
+                    probe = "::1"
+                _, writer = await asyncio.wait_for(
+                    asyncio.open_connection(probe, self._port), timeout=2.0
+                )
+                writer.close()
+                with suppress(Exception):
+                    await writer.wait_closed()
             return True
         except (OSError, TimeoutError):
             return False

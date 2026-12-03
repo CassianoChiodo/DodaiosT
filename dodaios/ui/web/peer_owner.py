@@ -39,6 +39,8 @@ import time
 from collections.abc import Awaitable, Callable, MutableMapping
 from typing import Any, Literal
 
+from .bind_host import BIND_HOST_SCOPE_KEY
+
 Verdict = Literal["same", "system", "other", "unknown"]
 #: ``(client_host, client_port, server_host, server_port) -> Verdict``
 Resolver = Callable[[str, int, str, int], Verdict]
@@ -65,6 +67,8 @@ _CACHE_MAX = 512
 
 def from_socket(
     app: Callable[[Any, Any, Any], Awaitable[None]],
+    *,
+    bind_host: str | None = None,
 ) -> Callable[[Any, Any, Any], Awaitable[None]]:
     """Wrap the app a real listener serves, so its peers are looked up.
 
@@ -75,6 +79,8 @@ def from_socket(
     async def socket_app(scope: Any, receive: Any, send: Any) -> None:
         if scope.get("type") in ("http", "websocket"):
             scope[SOCKET_SCOPE_KEY] = True
+            if bind_host is not None:
+                scope[BIND_HOST_SCOPE_KEY] = bind_host
         await app(scope, receive, send)
 
     return socket_app

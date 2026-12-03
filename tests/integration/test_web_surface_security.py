@@ -1,17 +1,24 @@
 """Production-assembly regressions for the Personal Jarvis web boundary."""
 from __future__ import annotations
 
+import asyncio
 import json
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+import uvicorn
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
-from dodaios.core import control_key
+from dodaios.core import control_key, paths
 from dodaios.core.bus import EventBus
 from dodaios.core.config import JarvisConfig
+from dodaios.mobile import devices
+from dodaios.mobile.devices import MobileDevices
+from dodaios.ui.web import mobile_routes, surface_security
+from dodaios.ui.web.fast_bootstrap import FastBootstrap
 from dodaios.ui.web.missions_auth import reset_tokens
 from dodaios.ui.web.server import WebServer
 from dodaios.ui.web.surface_security import COOKIE_NAME
@@ -28,8 +35,9 @@ _TRUSTED_HEADERS = {
 
 
 @pytest.fixture
-def web_server(monkeypatch: pytest.MonkeyPatch) -> WebServer:
+def web_server(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> WebServer:
     reset_tokens()
+    monkeypatch.setattr(paths, "user_data_dir", lambda: tmp_path)
     cfg = JarvisConfig()
     cfg.ui.dev_mode = True
     cfg.ui.vite_dev_url = "http://localhost:5173"
@@ -51,6 +59,75 @@ def _client(server: WebServer) -> TestClient:
         base_url=_BASE_URL,
         client=("127.0.0.1", 50_000),
     )
+
+
+def test_desktop_lan_pairing_keeps_desktop_commands_and_websockets_locked(
+    web_server: WebServer, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # Use the exact ASGI callable handed to uvicorn without opening a LAN port.
+    async def mark_started() -> None:
+        listener.started = True
+
+    listener = SimpleNamespace(started=False, serve=mark_started)
+
+    def fake_server(config):
+        listener.config = config
+        return listener
+
+    monkeypatch.setattr(uvicorn, "Server", fake_server)
+    monkeypatch.setattr(surface_security, "_BROWSER_LOGIN_REQUIRED", False)
+    monkeypatch.setattr(surface_security, "peer_is_local_user", lambda _scope: True)
+    monkeypatch.setattr(mobile_routes, "lan_addresses", lambda: ["192.168.1.20"])
+    monkeypatch.setattr(devices, "get_devices", lambda: store)
+    monkeypatch.setattr(mobile_routes, "get_devices", lambda: store)
+    store = MobileDevices(tmp_path / "devices.json")
+    bootstrap = FastBootstrap()
+    asyncio.run(bootstrap.serve("0.0.0.0", 47821, supervise=False))  # noqa: S104
+    bootstrap.set_app(web_server.app)
+
+    lan_url = "http://192.168.1.20:47821"
+    with (
+        TestClient(listener.config.app, base_url=_BASE_URL, client=("127.0.0.1", 50000)) as desktop,
+        TestClient(listener.config.app, base_url=lan_url, client=("192.168.1.55", 50001)) as phone,
+        TestClient(
+            listener.config.app, base_url=lan_url, client=("93.184.216.35", 50002)
+        ) as public,
+    ):
+        assert desktop.get("/api/health").status_code == 200
+        assert desktop.get("/api/config").status_code == 200
+        forwarded = public.get("/api/health", headers={"X-Forwarded-For": "192.168.1.55"})
+        assert forwarded.status_code == 403
+        assert listener.config.proxy_headers is False
+        assert phone.get("/api/config", headers={"Host": "127.0.0.1:47821"}).status_code == 401
+        assert phone.get("/clip-media/node/preview.mp4").status_code == 401
+        assert phone.post("/api/mobile/pair/code").status_code == 401
+        assert phone.post(
+            "/api/ui/session", json={"control_key": _CONTROL_KEY}, headers={"Origin": lan_url}
+        ).status_code == 403
+
+        pairing = desktop.post("/api/mobile/pair/code", headers=_TRUSTED_HEADERS).json()
+        assert pairing["urls"] == [f"{lan_url}/m/#pair={pairing['code']}"]
+        redeem_url = "/api/mobile/pair/redeem"
+        redeemed = phone.post(redeem_url, json={"code": pairing["code"]})
+        assert redeemed.status_code == 200
+        assert phone.post(redeem_url, json={"code": pairing["code"]}).status_code == 401
+        phone_auth = {"Authorization": f"Bearer {redeemed.json()['token']}"}
+        assert phone.get("/api/mobile/app/me", headers=phone_auth).status_code == 200
+
+        for credentials in ({}, phone_auth):
+            headers = {"Origin": lan_url, **credentials}
+            assert phone.post(
+                "/api/window/command", headers=headers, json={"action": "minimize"}
+            ).status_code == 401
+            assert phone.post(
+                "/api/computers/local/run", headers=headers, json={"command": "exit"}
+            ).status_code == 401
+            assert phone.get("/api/control/config", headers=headers).status_code == 401
+            with pytest.raises(WebSocketDisconnect) as rejected, phone.websocket_connect(
+                "ws://192.168.1.20:47821/ws", headers=headers
+            ) as websocket:
+                websocket.receive_json()
+            assert rejected.value.code == 4401
 
 
 def test_production_server_does_not_trust_the_vite_development_origin(
