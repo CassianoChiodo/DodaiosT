@@ -375,7 +375,7 @@ def derive_launch_command(brain: BrainResolution, *, memory_source: str) -> str:
         f"--qwen3_tts_device {tts_device}",
         "--qwen3_tts_dtype bfloat16",
         "--qwen3_tts_backend torch",
-        "--qwen3_tts_speaker Aiden",
+        "--qwen3_tts_speaker Vivian",
         # "auto", not "cpu": the handler already resolves MPS on Apple Silicon,
         # CUDA on an NVIDIA box and CPU where there is neither, so this follows
         # the machine instead of pinning every user to the slowest option.

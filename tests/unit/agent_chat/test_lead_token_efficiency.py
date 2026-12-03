@@ -113,6 +113,53 @@ async def test_background_pass_saves_the_checkpoint_and_the_turn_needs_no_model(
     assert "Summary of the earlier conversation" in str(history[0].content)
 
 
+@pytest.mark.parametrize("include_tail", [False, True])
+async def test_previous_message_reads_the_original_even_after_a_checkpoint(
+    archive, monkeypatch, include_tail
+):
+    runtime = SimpleNamespace(conversations=archive)
+    session = SimpleNamespace(session_id="lead", surface="jarvis")
+    events = [_msg(1, "Please remember marigold."), _msg(2, "Confirmed.", "assistant_text")]
+    archive.ingest("lead", events)
+    archive.save_checkpoint("lead", 2, "A conversation happened.")
+
+    def unexpected_search(*args, **kwargs):
+        pytest.fail("The immediately preceding user message needs no archive search")
+
+    monkeypatch.setattr(archive, "search", unexpected_search)
+    seat = _Summarizer()
+    history = await prepare_history(
+        runtime, session, events if include_tail else [], "What was my previous message?", seat
+    )
+
+    assert [(message.role, message.content) for message in history] == [
+        ("user", "Please remember marigold.")
+    ]
+    assert seat.calls == []
+    assert [entry["seq"] for entry in archive.read("lead")] == [1, 2]
+
+
+async def test_archive_excerpts_share_the_rendered_history_budget(archive):
+    runtime = SimpleNamespace(conversations=archive)
+    session = SimpleNamespace(session_id="lead", surface="jarvis")
+    events = [
+        *[_msg(seq, f"marigold source {seq} " + "x" * 1000) for seq in range(1, 5)],
+        _msg(5, "marigold update " + "y" * 3600),
+    ]
+    archive.ingest("lead", events)
+    archive.save_checkpoint("lead", 4, "Marigold summary.")
+    seat = _Summarizer()
+    history = await prepare_history(
+        runtime, session, events[4:], "marigold", seat, prompt_chars=7000
+    )
+
+    budget = seat.context_window * 3 - 7000 - len("marigold")
+    assert sum(len(message.content) + 32 for message in history) <= budget
+    assert history[0].content.count("chat:lead#seq=") == 1
+    assert "#seq=5" not in history[0].content
+    assert history[-1].content == events[-1]["payload"]["text"]
+
+
 def test_key_only_seat_never_compacts_in_the_background(monkeypatch):
     from dodaios.brain import background_policy
 

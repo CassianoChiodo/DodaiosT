@@ -63,6 +63,15 @@ LEGACY_REPORT_CAP: Final[int] = 6000
 _SUMMARY_CHARS: Final[int] = 160
 _JOB_IN_TEXT = re.compile(r"\bjob_[0-9a-f]{12}\b")
 _TRG_IN_TEXT = re.compile(r"\btrg:[A-Za-z0-9_.:@#/\-]+")
+_PREVIOUS_MESSAGE = re.compile(
+    r"(?:what was my (?:last|previous) message|what did i just say)\s*[?.!]?$",
+    re.IGNORECASE,
+)
+
+
+def asks_for_previous_message(text: str) -> bool:
+    """Whether the user asks only for the immediately preceding user message."""
+    return _PREVIOUS_MESSAGE.fullmatch(text.strip()) is not None
 
 
 def one_line(text: Any, limit: int = _SUMMARY_CHARS) -> str:

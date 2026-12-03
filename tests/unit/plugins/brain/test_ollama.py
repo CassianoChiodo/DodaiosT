@@ -630,6 +630,38 @@ async def test_a_request_the_prepared_window_cannot_hold_is_never_sent(monkeypat
     assert "4096" in msg and "Local Models" in msg and "Tune" in msg
 
 
+async def test_32k_request_fits_history_and_tools_before_streaming(monkeypatch, wired) -> None:
+    from dodaios.brain.local_context import _budget_tokens, certain_tokens
+    from dodaios.core.protocols import BrainMessage, BrainRequest
+
+    _config_with_options(monkeypatch, {"qwen3.5:9b": {"num_ctx": 32768}})
+    brain = OllamaBrain(model="qwen3.5:9b")
+    persona = "Answer in the user's language and use a warm tone."
+    recent = BrainMessage(role="user", content="The code word is marigold.")
+    question = BrainMessage(role="user", content="What was my previous message?")
+    request = BrainRequest(
+        system=persona,
+        messages=(
+            BrainMessage(role="user", content="Old question"),
+            BrainMessage(role="assistant", content="Historical tool output " * 6000),
+            recent,
+            BrainMessage(role="assistant", content="Understood."),
+            question,
+        ),
+        tools=({"name": "recall", "description": "Get an archive entry", "input_schema": {}},),
+    )
+    assert certain_tokens(request) > 32768
+
+    await _run(brain, request)
+
+    _, sent = _FakeStreamer.calls[0]
+    assert sent.system == persona
+    assert sent.messages == request.messages[-3:]
+    assert sent.tools == request.tools
+    assert _budget_tokens(sent) <= 32768 - 2048
+    assert "Historical tool output" in request.messages[1].content
+
+
 # ── Automatic sizing and the check against what the server runs ──────────
 class _RoutedClient:
     """A fake ``httpx.AsyncClient`` that answers by path."""

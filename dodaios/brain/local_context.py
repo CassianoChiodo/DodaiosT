@@ -35,10 +35,13 @@ import itertools
 import json
 import logging
 import time
-from dataclasses import dataclass
-from typing import Any, Final
+from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING, Any, Final
 
 import httpx
+
+if TYPE_CHECKING:
+    from dodaios.core.protocols import BrainMessage, BrainRequest
 
 log = logging.getLogger(__name__)
 
@@ -264,6 +267,83 @@ def certain_tokens(req: Any) -> int:
 def _budget_tokens(req: Any) -> int:
     chars, images = _request_chars(req)
     return chars // _BUDGET_CHARS_PER_TOKEN + images * _IMAGE_TOKENS_MIN
+
+
+def fit_ollama_request(req: BrainRequest, window: int) -> BrainRequest:
+    """Fit the assembled prompt before Ollama can truncate its leading instructions."""
+    limit = window - min(2048, window // 8)
+
+    def cost(request: BrainRequest) -> int:
+        return _budget_tokens(request) + 8 * (1 + len(request.messages))
+
+    before = cost(req)
+    if window <= 0 or before <= limit:
+        return req
+
+    # A user message begins a new turn. Keep assistant tool calls and their
+    # tool responses together when removing prior turns.
+    boundaries = [i for i, msg in enumerate(req.messages) if msg.role == "user"]
+    if not boundaries:
+        return req
+    current = req.messages[boundaries[-1] :]
+    prefix = req.messages[:boundaries[0]]
+    instructions = tuple(msg for msg in prefix if msg.role == "system")
+    fixed = replace(req, messages=instructions + current, tools=())
+    if cost(fixed) > limit:
+        # Keep the current request and tool-call IDs intact. Only shorten
+        # result bodies on the wire, leaving the stored originals available.
+        results = [msg for msg in current if msg.role == "tool"]
+        if results:
+            empty = tuple(
+                replace(msg, content="") if msg.role == "tool" else msg for msg in current
+            )
+            room = max(0, limit - cost(replace(fixed, messages=instructions + empty)))
+            cap = room * _BUDGET_CHARS_PER_TOKEN // len(results)
+            notice = "\n[Tool result shortened to fit context]"
+            current = tuple(
+                replace(msg, content=str(msg.content)[: max(0, cap - len(notice))] + notice[:cap])
+                if msg.role == "tool"
+                and (not isinstance(msg.content, str) or len(msg.content) > cap)
+                else msg
+                for msg in current
+            )
+            fixed = replace(fixed, messages=instructions + current)
+
+    # Give the last exchange first claim on the remaining space. If its
+    # answer alone is too large, keep the preceding user's words directly.
+    history: tuple[BrainMessage, ...] = ()
+    older_end = boundaries[-1]
+    if len(boundaries) > 1:
+        older_end = boundaries[-2]
+        recent = req.messages[older_end : boundaries[-1]]
+        if cost(replace(fixed, messages=fixed.messages + recent)) <= limit:
+            history = recent
+        elif cost(replace(fixed, messages=fixed.messages + recent[:1])) <= limit:
+            history = recent[:1]
+
+    fitted = replace(fixed, messages=instructions + history + current)
+    tools: tuple[dict[str, Any], ...] = ()
+    for tool in req.tools:
+        candidate = replace(fitted, tools=(*tools, tool))
+        if cost(candidate) <= limit:
+            tools = candidate.tools
+    fitted = replace(fitted, tools=tools)
+    for start in reversed([index for index in boundaries if index < older_end]):
+        older = req.messages[start:older_end]
+        candidate = replace(fitted, messages=instructions + older + history + current)
+        if cost(candidate) > limit:
+            break
+        fitted = candidate
+        history = older + history
+        older_end = start
+
+    log.info(
+        "Ollama context estimate: %d before fitting, %d after fitting (budget %d, "
+        "messages %d to %d, tools %d to %d)",
+        before, cost(fitted), limit, len(req.messages), len(fitted.messages),
+        len(req.tools), len(fitted.tools),
+    )
+    return fitted
 
 
 def recommended_window(needed_tokens: int) -> int:

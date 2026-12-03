@@ -1,7 +1,7 @@
 @echo off
 REM Personal Jarvis — Windows Launcher
 REM Startet Jarvis im User-Context (kein Admin nötig)
-
+set "DODAIOS_BIND_HOST=0.0.0.0"
 setlocal
 cd /d "%~dp0"
 

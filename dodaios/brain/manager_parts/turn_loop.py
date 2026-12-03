@@ -1120,7 +1120,12 @@ class _TurnLoopMixin(_TurnChainMixin):
 
         # Personal memory vault (ADR-0044): memories that match this message and
         # are not in the always-on block ride along in the same per-turn slot.
-        if not (
+        from dodaios.agent_chat.recall import asks_for_previous_message
+
+        recent_message_question = asks_for_previous_message(user_text) and any(
+            message.role == "user" for message in history
+        )
+        if not recent_message_question and not (
             turn_override is not None
             and turn_override.tool_context.get("tool_origin") == "society"
         ):

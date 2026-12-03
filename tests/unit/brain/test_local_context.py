@@ -69,6 +69,30 @@ def test_a_request_that_fits_is_left_alone() -> None:
     ensure_fits(_req(4_000), 8_192, provider="local-openai", model="m", kind="lm-studio")
 
 
+def test_ollama_fits_multiple_tool_results_without_breaking_call_pairs() -> None:
+    question = BrainMessage(role="user", content="Look up both references.")
+    calls = BrainMessage(role="assistant", content=[
+        {"type": "tool_use", "id": call, "name": "recall", "input": {"id": call}}
+        for call in ("a", "b")
+    ])
+    results = tuple(
+        BrainMessage(role="tool", content=call * 110_000, tool_call_id=call)
+        for call in ("a", "b")
+    )
+    request = BrainRequest(messages=(question, calls, *results), system="Use a warm tone.")
+
+    fitted = local_context.fit_ollama_request(request, 32768)
+
+    assert fitted.system == request.system
+    assert fitted.messages[:2] == (question, calls)
+    assert [message.tool_call_id for message in fitted.messages[2:]] == ["a", "b"]
+    assert all(
+        message.content.endswith("shortened to fit context]") for message in fitted.messages[2:]
+    )
+    assert local_context._budget_tokens(fitted) <= 32768 - 2048
+    assert all(len(message.content) == 110_000 for message in request.messages[2:])
+
+
 def test_an_unknown_window_never_refuses() -> None:
     ensure_fits(_req(4_000_000), 0, provider="local-openai", model="m", kind="unknown")
 

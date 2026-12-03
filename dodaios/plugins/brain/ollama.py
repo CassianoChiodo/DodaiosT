@@ -453,6 +453,7 @@ class OllamaBrain:
         window = self._effective_window(call, root)
         if window:
             self.context_window = window
+            req = local_context.fit_ollama_request(req, window)
             local_context.ensure_fits(
                 req, window, provider=self.name, model=model, kind="ollama", ceiling=native
             )

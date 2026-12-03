@@ -35,6 +35,7 @@ from typing import Any, Final
 
 from dodaios.brain.tool_search import rank_tools
 from dodaios.core.protocols import ExecutionContext, RiskTier, Tool, ToolResult
+from dodaios.trust.expectations import schema_for
 
 __all__ = [
     "CORE_PRIORITY",
@@ -164,7 +165,7 @@ def canonical(name: str) -> str:
 def tool_tokens(name: str, tool: Any) -> int:
     """What ONE tool costs on the wire: name, description and schema."""
     description = getattr(tool, "description", "") or ""
-    schema = getattr(tool, "schema", None) or {}
+    schema = schema_for(tool)
     try:
         wire = json.dumps(
             {"name": name, "description": description, "input_schema": schema},
