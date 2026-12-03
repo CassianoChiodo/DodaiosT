@@ -1,4 +1,4 @@
-import recording from "../../../../assets/audio/outgoing-ringback.wav?url";
+import recording from "../../../../../assets/audio/outgoing-ringback.wav?url";
 
 /** Per-call local output in the desktop WebView when it owns both audio devices. */
 export class OutgoingRingback {
