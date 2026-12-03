@@ -37,11 +37,19 @@ RUN npm ci
 COPY dodaios/ui/web/frontend/ ./
 COPY dodaios/marketplace/seed_catalog.json /build/dodaios/marketplace/seed_catalog.json
 
+# Shared frontend dependencies
 COPY tests/fakes/ /build/tests/fakes/
 COPY assets/ /build/assets/
 COPY dodaios/assets/ /build/dodaios/assets/
 
-RUN test -s /build/dodaios/assets/audio/outgoing-ringback.wav
+# Third-party licensing documents
+COPY third_party/ /build/third_party/
+COPY LICENSE NOTICE /build/
+
+# Verify required build assets
+RUN test -s /build/dodaios/assets/audio/outgoing-ringback.wav \
+    && test -s /build/third_party/excalidraw/LICENSE \
+    && test -s /build/third_party/frontend-notice-sources.json
 
 RUN npm run build
 # --- Stage 2: runtime --------------------------------------------------------
