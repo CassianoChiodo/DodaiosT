@@ -33,6 +33,10 @@ COPY dodaios/ui/web/frontend/package.json dodaios/ui/web/frontend/package-lock.j
 RUN npm ci
 COPY dodaios/ui/web/frontend/ ./
 COPY dodaios/marketplace/seed_catalog.json /build/dodaios/marketplace/seed_catalog.json
+
+COPY tests/fakes/terminal_repaint_cases.json /build/tests/fakes/terminal_repaint_cases.json
+COPY tests/fakes/terminal_scrollback_cases.json /build/tests/fakes/terminal_scrollback_cases.json
+
 RUN npm run build
 
 # --- Stage 2: runtime --------------------------------------------------------
